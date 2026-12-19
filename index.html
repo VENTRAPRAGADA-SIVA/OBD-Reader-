@@ -20,6 +20,7 @@
     <div class="controls">
       <span id="status" class="status" data-state="idle">Not connected</span>
       <label class="units"><input type="checkbox" id="imperial"> mph / °F</label>
+      <label class="units"><input type="checkbox" id="sound"> Sound</label>
       <label class="units" title="Use this if your adapter doesn't appear in the Bluetooth list"><input type="checkbox" id="showall"> Show all devices</label>
       <button id="connect" class="primary">Connect adapter</button>
       <button id="demo" class="ghost">Try demo</button>
@@ -34,6 +35,8 @@
   <div id="error" class="banner error" role="alert" hidden></div>
 
   <main>
+    <div id="code-alert" class="code-alert" role="status" hidden></div>
+
     <section class="card vehicle" id="vehicle" aria-labelledby="veh-title" hidden>
       <div class="veh-head">
         <div>
@@ -42,9 +45,20 @@
           <div id="veh-sub" class="veh-sub"></div>
         </div>
         <div class="btns">
+          <button id="veh-edit-btn" class="small ghost">Edit</button>
           <button id="veh-lookup" class="small">Look up model…</button>
         </div>
       </div>
+      <form id="veh-edit" class="veh-edit" hidden>
+        <label>Year <input id="veh-in-year" type="number" min="1980" max="2100" inputmode="numeric" placeholder="2017"></label>
+        <label>Make <input id="veh-in-make" type="text" maxlength="40" placeholder="Alfa Romeo"></label>
+        <label>Model <input id="veh-in-model" type="text" maxlength="60" placeholder="Giulia"></label>
+        <div class="btns">
+          <button type="submit" class="primary small">Save</button>
+          <button type="button" id="veh-edit-cancel" class="ghost small">Cancel</button>
+        </div>
+        <p class="hint">Saved on this device. Used to search for fixes that match your car.</p>
+      </form>
       <dl class="veh-grid">
         <div class="vin-cell">
           <dt>VIN</dt>

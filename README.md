@@ -7,7 +7,8 @@ with Web Bluetooth, so there is no app to install, no account, and no server.
 ## What it does
 
 - **Vehicle panel** at the top: VIN, make, model, year, type, mileage, colour and
-  country of manufacture.
+  country of manufacture. Use **Edit** to type in the year, make and model if the
+  car doesn't report them.
 - **Connect** to an ELM327-compatible Bluetooth LE adapter from Chrome or Edge.
 - **Live gauges** for engine RPM, speed, coolant temperature, throttle, engine load
   and battery voltage, plus intake air temp, oil temp, outside temp, fuel level,
@@ -15,7 +16,18 @@ with Web Bluetooth, so there is no app to install, no account, and no server.
   supports them.
 - **60-second chart** of any reading (RPM by default) with hover values.
 - **Trouble codes**: check-engine light status, stored, pending and permanent codes
-  with plain-English descriptions for common generic codes.
+  with plain-English descriptions, sorted by urgency:
+  - 🔴 **Fix immediately**: misfires, oil pressure, overheating, crank/cam sensors and
+    other faults that can damage the engine or leave you stranded.
+  - 🟠 **Fix soon**: fuel mixture, O2 sensors, catalytic converter, throttle,
+    transmission and similar faults.
+  - 🟢 **Not urgent**: gas-cap/EVAP leaks, O2 sensor heaters, thermostat and similar.
+  A banner at the top of the page summarises what was found.
+- **Likely causes and what to do** for each code, plus a **Search fixes for my car**
+  button that opens a web search for the code with your car's year, make and model
+  (never the VIN), so you can see what other owners did.
+- **Beep** when the car connects, one beep if codes are found, and three low beeps if
+  any code is urgent. Turn it off with the **Sound** checkbox.
 - **Clear codes**, behind a confirmation step that explains what clearing does.
 - **CSV download** of the session, saved to your computer only.
 - **Demo mode** with a simulated car, so you can try the page without the adapter.
@@ -111,6 +123,8 @@ js/elm327.js        ELM327 commands and OBD-II response parsing
 js/pids.js          the live readings (Mode 01 PIDs) and unit conversion
 js/dtc-codes.js     plain-English trouble-code descriptions
 js/vin-decoder.js   offline VIN decoding and the optional NHTSA lookup
+js/dtc-guidance.js  urgency, likely causes and fixes for each code
+js/sound.js         connection and alert beeps
 js/demo-transport.js simulated adapter for demo mode
 ```
 
@@ -139,6 +153,9 @@ all the common ones and picks the right read/write channels automatically:
 
 ## Ideas for later
 
+- Automatic web/forum research for each code. A static page can't search forums by
+  itself (browsers block it, and it would need a search API key), so this would need
+  a small server or serverless function.
 - Trip logging and fuel economy
 - Freeze-frame data for each code
 - Brand-specific modules (Alfa Romeo / VW / Kia / Honda)

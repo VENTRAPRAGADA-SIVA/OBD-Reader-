@@ -23,7 +23,7 @@ export class DemoTransport {
     this.description = 'Demo adapter (simulated car)';
     this.start = Date.now();
     this.stored = ['P0301', 'P0420'];
-    this.pending = ['P0171'];
+    this.pending = ['P0171', 'P0456'];
   }
 
   async connect() { return this.description; }
