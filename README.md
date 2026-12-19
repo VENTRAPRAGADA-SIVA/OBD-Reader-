@@ -6,6 +6,8 @@ with Web Bluetooth, so there is no app to install, no account, and no server.
 
 ## What it does
 
+- **Vehicle panel** at the top: VIN, make, model, year, type, mileage, colour and
+  country of manufacture.
 - **Connect** to an ELM327-compatible Bluetooth LE adapter from Chrome or Edge.
 - **Live gauges** for engine RPM, speed, coolant temperature, throttle, engine load
   and battery voltage, plus intake air temp, oil temp, outside temp, fuel level,
@@ -27,11 +29,27 @@ transmission details) are not read yet.
 ## Privacy
 
 - Everything runs in your browser. There is no backend, analytics, or tracking.
-- The page's Content Security Policy sets `connect-src 'none'`, so the browser
-  itself blocks the page from sending data anywhere.
-- The VIN is **never requested** from the car (Mode 09 is not used at all).
-- The only outside link is the optional **Look up** link next to a trouble code,
-  which opens a web search for just that code (for example "P0301 OBD code").
+- The VIN is read from the car (Mode 09) and decoded **on your device** for make,
+  year and country.
+- The exact model, trim, body type and engine need an online lookup. That only
+  happens when you click **Look up model** and confirm. It sends **only the VIN**
+  to NHTSA's free vPIC decoder (`vpic.nhtsa.dot.gov`), and the result is saved in
+  your browser so it happens once per car.
+- The page's Content Security Policy only allows network requests to
+  `vpic.nhtsa.dot.gov`, so the browser itself blocks sending data anywhere else.
+- Colour and lookup results are kept in your browser's local storage.
+- The **Look up** link next to a trouble code opens a web search for just that
+  code (for example "P0301 OBD code").
+
+## Vehicle panel: what each car reports
+
+| Field | Where it comes from | Support |
+| --- | --- | --- |
+| VIN | OBD Mode 09 PID 02 | Most cars from about 2005; required on US cars from 2008 |
+| Make, year, country | Decoded from the VIN on your device | Any car that reports a VIN |
+| Model, trim, type, engine | NHTSA lookup (optional) | Best for cars sold in the US |
+| Mileage | OBD PID A6 (odometer) | Only some newer cars, mostly 2019 and later |
+| Colour | Typed in by you | Cars don't report colour over OBD-II |
 
 ## Requirements
 
@@ -92,6 +110,7 @@ js/ble-transport.js Web Bluetooth connection to the adapter
 js/elm327.js        ELM327 commands and OBD-II response parsing
 js/pids.js          the live readings (Mode 01 PIDs) and unit conversion
 js/dtc-codes.js     plain-English trouble-code descriptions
+js/vin-decoder.js   offline VIN decoding and the optional NHTSA lookup
 js/demo-transport.js simulated adapter for demo mode
 ```
 
@@ -113,7 +132,8 @@ all the common ones and picks the right read/write channels automatically:
 | --- | --- |
 | `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATAT1`, `ATSP0` | reset and set up the adapter, auto-detect protocol |
 | `ATRV` | battery voltage measured by the adapter |
-| `01xx` | live readings |
+| `01xx` | live readings (`01A6` = odometer) |
+| `0902` | VIN |
 | `03`, `07`, `0A` | stored, pending and permanent trouble codes |
 | `04` | clear trouble codes (only after you confirm) |
 

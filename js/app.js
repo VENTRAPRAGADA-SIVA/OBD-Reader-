@@ -3,6 +3,7 @@ import { DemoTransport } from './demo-transport.js';
 import { ELM327 } from './elm327.js';
 import { PIDS, FAST_PIDS, SLOW_PIDS, formatValue, toDisplay } from './pids.js';
 import { describeDtc } from './dtc-codes.js';
+import { decodeVin, lookupVinOnline } from './vin-decoder.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -67,6 +68,115 @@ function showError(msg) {
   if (!msg) { el.hidden = true; return; }
   el.textContent = msg;
   el.hidden = false;
+}
+
+// ---------- Vehicle info ----------
+const vehicle = { vin: null, decoded: null, odometerKm: null, odometerSupported: false, showVin: true };
+
+function savedVehicles() {
+  try { return JSON.parse(localStorage.getItem('obd.vehicles') || '{}'); } catch (_) { return {}; }
+}
+function saveVehicle(patch) {
+  const key = vehicle.vin || 'unknown';
+  const all = savedVehicles();
+  all[key] = { ...(all[key] || {}), ...patch };
+  localStorage.setItem('obd.vehicles', JSON.stringify(all));
+}
+function savedFor() { return savedVehicles()[vehicle.vin || 'unknown'] || {}; }
+
+async function readVehicle(elm) {
+  $('vehicle').hidden = false;
+  $('veh-title').textContent = 'Reading vehicle info…';
+  vehicle.vin = null;
+  vehicle.decoded = null;
+  vehicle.odometerKm = null;
+  try {
+    vehicle.vin = await elm.readVin();
+  } catch (e) {
+    log('!', `VIN read failed: ${e.message}`);
+  }
+  vehicle.decoded = decodeVin(vehicle.vin);
+  await readOdometer(elm);
+  $('veh-color').value = savedFor().color || '';
+  renderVehicle();
+}
+
+async function readOdometer(elm) {
+  vehicle.odometerSupported = elm.supported.has('A6');
+  if (!vehicle.odometerSupported) return;
+  try {
+    const b = await elm.readPid('A6');
+    if (b && b.length >= 4) vehicle.odometerKm = ((b[0] * 2 ** 24) + (b[1] << 16) + (b[2] << 8) + b[3]) / 10;
+  } catch (_) { /* keep last value */ }
+}
+
+function renderVehicle() {
+  if ($('vehicle').hidden) return;
+  const d = vehicle.decoded;
+  const online = savedFor().online;
+  const make = online?.make || d?.make || '';
+  const model = online?.model || '';
+  const year = online?.year || d?.year || '';
+
+  $('veh-title').textContent = [year, make, model].filter(Boolean).join(' ') || 'Vehicle';
+  $('veh-sub').textContent = online
+    ? [online.trim, online.engine, online.drive].filter(Boolean).join(' · ')
+    : '';
+
+  const vinEl = $('veh-vin');
+  if (vehicle.vin) {
+    vinEl.textContent = vehicle.showVin ? vehicle.vin : `${vehicle.vin.slice(0, 3)}••••••••••${vehicle.vin.slice(-4)}`;
+  } else {
+    vinEl.textContent = 'Not reported by this car';
+  }
+  $('veh-vin-toggle').hidden = !vehicle.vin;
+  $('veh-vin-copy').hidden = !vehicle.vin;
+  $('veh-vin-toggle').textContent = vehicle.showVin ? 'Hide' : 'Show';
+  $('veh-vin-toggle').setAttribute('aria-pressed', String(!vehicle.showVin));
+
+  $('veh-make').textContent = make || (vehicle.vin ? 'Not in the offline list' : '–');
+  $('veh-model').textContent = model || (vehicle.vin ? 'Use “Look up model”' : '–');
+  $('veh-year').textContent = year || '–';
+  $('veh-type').textContent = online?.body || online?.type || (vehicle.vin ? 'Use “Look up model”' : '–');
+  $('veh-country').textContent = d?.country || '–';
+
+  if (vehicle.odometerKm != null) {
+    const v = state.imperial ? vehicle.odometerKm * 0.621371 : vehicle.odometerKm;
+    $('veh-miles').textContent = `${Math.round(v).toLocaleString()} ${state.imperial ? 'mi' : 'km'}`;
+  } else {
+    $('veh-miles').textContent = 'Not reported by this car';
+  }
+
+  $('veh-lookup').hidden = !vehicle.vin;
+  $('veh-lookup').textContent = online ? 'Look up again…' : 'Look up model…';
+
+  const notes = [];
+  if (!vehicle.vin) notes.push('This car didn’t send its VIN over standard OBD-II. That’s common on cars built before about 2005.');
+  if (!vehicle.odometerSupported) notes.push('Mileage is only shared over standard OBD-II by some newer cars (mostly 2019 and later); older cars keep it in the instrument cluster.');
+  if (vehicle.vin && !online) notes.push('Make and year are worked out on this device from the VIN.');
+  $('veh-note').textContent = notes.join(' ');
+}
+
+async function lookupModel() {
+  if (!vehicle.vin) return;
+  const dlg = $('confirm-lookup');
+  dlg.returnValue = '';
+  dlg.showModal();
+  const choice = await new Promise((r) => dlg.addEventListener('close', () => r(dlg.returnValue), { once: true }));
+  if (choice !== 'ok') return;
+  const btn = $('veh-lookup');
+  btn.disabled = true;
+  btn.textContent = 'Looking up…';
+  try {
+    const online = await lookupVinOnline(vehicle.vin);
+    saveVehicle({ online });
+    log('i', `Looked up model with NHTSA: ${[online.year, online.make, online.model].filter(Boolean).join(' ')}`);
+  } catch (e) {
+    showError(`Model lookup didn't work: ${e.message}. Make and year from the VIN are still shown.`);
+  } finally {
+    btn.disabled = false;
+    renderVehicle();
+  }
 }
 
 // ---------- Gauges ----------
@@ -346,6 +456,9 @@ async function connect(useDemo) {
     buildTiles();
     render();
     requestWakeLock();
+    setStatus('Reading vehicle info…', 'connecting');
+    await readVehicle(elm);
+    setStatus(useDemo ? 'Demo running' : 'Connected', 'connected');
     startPolling();
     readCodes();
   } catch (e) {
@@ -420,6 +533,10 @@ async function pollLoop() {
       } catch (e) {
         failures++;
       }
+    }
+    if (cycle % 300 === 299 && vehicle.odometerSupported) {
+      await readOdometer(elm);
+      renderVehicle();
     }
     if (slow) {
       try {
@@ -584,6 +701,7 @@ function init() {
     state.imperial = e.target.checked;
     localStorage.setItem('obd.imperial', state.imperial ? '1' : '0');
     render();
+    renderVehicle();
   });
 
   const sel = $('chart-metric');
@@ -603,6 +721,10 @@ function init() {
   $('connect').addEventListener('click', () => (state.elm ? disconnect() : connect(false)));
   $('demo').addEventListener('click', () => connect(true));
   $('read-codes').addEventListener('click', readCodes);
+  $('veh-lookup').addEventListener('click', lookupModel);
+  $('veh-vin-toggle').addEventListener('click', () => { vehicle.showVin = !vehicle.showVin; renderVehicle(); });
+  $('veh-vin-copy').addEventListener('click', () => vehicle.vin && navigator.clipboard?.writeText(vehicle.vin));
+  $('veh-color').addEventListener('input', (e) => saveVehicle({ color: e.target.value.trim() }));
   $('clear-codes').addEventListener('click', clearCodes);
   $('export').addEventListener('click', exportCsv);
   $('copy-log').addEventListener('click', () => navigator.clipboard?.writeText(logLines.join('\n')));

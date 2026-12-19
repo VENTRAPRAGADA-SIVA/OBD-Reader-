@@ -3,7 +3,8 @@
 
 import { hex2 } from './elm327.js';
 
-const SUPPORTED = ['04', '05', '0B', '0C', '0D', '0E', '0F', '10', '11', '1F', '2F', '42', '46', '5C'];
+const SUPPORTED = ['04', '05', '0B', '0C', '0D', '0E', '0F', '10', '11', '1F', '2F', '42', '46', '5C', 'A6'];
+const DEMO_VIN = 'ZARFAEBN5H7512345'; // made-up VIN for a 2017 Alfa Romeo
 
 function bitmap(base) {
   let bits = 0;
@@ -67,12 +68,18 @@ export class DemoTransport {
     if (cmd === '03') return this._dtcReply('43', this.stored);
     if (cmd === '07') return this._dtcReply('47', this.pending);
     if (cmd === '0A') return '4A00';
+    if (cmd === '0902') {
+      // CAN multi-frame reply, the way a real car sends it.
+      const hex = '490201' + [...DEMO_VIN].map((c) => hex2(c.charCodeAt(0))).join('');
+      return '014\r0:' + hex.slice(0, 12) + '\r1:' + hex.slice(12, 26) + '\r2:' + hex.slice(26);
+    }
     if (cmd === '04') { this.stored = []; this.pending = []; return '44'; }
 
     if (!cmd.startsWith('01')) return 'NO DATA';
     const pid = cmd.slice(2, 4);
     const map = {
       '00': () => bitmap(0x00), '20': () => bitmap(0x20), '40': () => bitmap(0x40),
+      '60': () => bitmap(0x60), '80': () => bitmap(0x80), 'A0': () => bitmap(0xa0),
       '01': () => (this.stored.length ? hex2(0x80 | this.stored.length) : '00') + '07E500',
       '04': () => enc(20 + (rpm - 780) / 60),
       '05': () => enc(Math.min(90, 40 + t * 2) + 40),
@@ -87,6 +94,7 @@ export class DemoTransport {
       '2F': () => enc(0.62 * 255),
       '42': () => enc2(14000),
       '46': () => enc(18 + 40),
+      'A6': () => { const n = 482500 + Math.round(speed * t / 360); return enc2(n >>> 16) + enc2(n & 0xffff); },
       '5C': () => enc(Math.min(95, 35 + t * 1.5) + 40),
     };
     if (!map[pid]) return 'NO DATA';

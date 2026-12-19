@@ -82,6 +82,23 @@ main { padding: 16px 20px 32px; display: grid; gap: 22px; max-width: 1200px; mar
 .info dt { font-size: 12px; color: var(--text-secondary); }
 .info dd { margin: 2px 0 0; }
 
+/* Vehicle */
+.veh-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.veh-kicker { font-size: 12px; color: var(--text-secondary); }
+.veh-title { font-size: 24px; color: var(--text-primary); margin: 2px 0 0; }
+.veh-sub { font-size: 13px; color: var(--text-secondary); }
+.veh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 16px; margin: 16px 0 0; }
+.veh-grid dt { font-size: 12px; color: var(--text-secondary); }
+.veh-grid dd { margin: 2px 0 0; font-size: 16px; font-variant-numeric: tabular-nums; }
+.veh-grid .vin-cell { grid-column: span 2; }
+.veh-grid .vin-cell dd { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.veh-grid code { font-size: 16px; letter-spacing: .06em; }
+.veh-grid input {
+  font: inherit; color: var(--text-primary); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; width: 100%; max-width: 180px;
+}
+.vehicle .hint { margin: 12px 0 0; }
+
 /* Gauges */
 .gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
 .gauge {
@@ -158,5 +175,6 @@ footer { text-align: center; font-size: 12px; color: var(--text-secondary); padd
   .gauges { grid-template-columns: repeat(2, 1fr); }
   .gauge .value { font-size: 24px; }
   .dtc { grid-template-columns: 64px 1fr; }
+  .veh-grid .vin-cell { grid-column: 1 / -1; }
   .dtc a { grid-column: 2; }
 }

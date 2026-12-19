@@ -136,6 +136,14 @@ export class ELM327 {
     return parseDtcResponse(lines, respTag, this.info.isCan);
   }
 
+  // Mode 09 PID 02: Vehicle Identification Number. Returns null if the car
+  // doesn't report it (common on cars built before about 2005).
+  async readVin() {
+    const lines = await this.lines('0902', 8000);
+    if (lines.some((l) => l.startsWith('NO DATA')) || lines.some(isError)) return null;
+    return parseVinResponse(lines);
+  }
+
   async clearDtcs() {
     const lines = await this.lines('04', 8000);
     if (!lines.some((l) => l.startsWith('44'))) {
@@ -193,6 +201,25 @@ export function parseDtcResponse(lines, respTag, isCan) {
     }
   }
   return [...codes];
+}
+
+// Works for CAN (one multi-frame message: 49 02 01 + 17 chars) and older
+// protocols (five lines: 49 02 <seq> + 4 bytes each).
+export function parseVinResponse(lines) {
+  const chunks = [];
+  for (const bytes of groupMessages(lines)) {
+    if (bytes[0] !== 0x49 || bytes[1] !== 0x02) continue;
+    chunks.push({ seq: bytes[2], data: bytes.slice(3) });
+  }
+  if (!chunks.length) return null;
+  // CAN gives a single message; older protocols give numbered pieces.
+  const ordered = chunks.length > 1 ? chunks.sort((a, b) => a.seq - b.seq) : chunks;
+  const text = ordered.flatMap((c) => c.data)
+    .map((b) => String.fromCharCode(b))
+    .join('')
+    .toUpperCase()
+    .replace(/[^A-HJ-NPR-Z0-9]/g, '');
+  return text.length >= 17 ? text.slice(-17) : null;
 }
 
 export function decodeDtc(a, b) {
