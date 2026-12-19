@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- Privacy: this page may only load its own files and may not send data anywhere. -->
+  <!-- Privacy: this page may only load its own files. The only place it may ever send data is
+       NHTSA's VIN decoder, and only when you click "Look up model". -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://vpic.nhtsa.dot.gov; form-action 'none'; base-uri 'none'">
   <meta name="referrer" content="no-referrer">
   <title>OBD Reader</title>
   <link rel="stylesheet" href="css/style.css">
@@ -19,6 +20,7 @@
     <div class="controls">
       <span id="status" class="status" data-state="idle">Not connected</span>
       <label class="units"><input type="checkbox" id="imperial"> mph / °F</label>
+      <label class="units"><input type="checkbox" id="sound"> Sound</label>
       <label class="units" title="Use this if your adapter doesn't appear in the Bluetooth list"><input type="checkbox" id="showall"> Show all devices</label>
       <button id="connect" class="primary">Connect adapter</button>
       <button id="demo" class="ghost">Try demo</button>
@@ -33,6 +35,53 @@
   <div id="error" class="banner error" role="alert" hidden></div>
 
   <main>
+    <div id="code-alert" class="code-alert" role="status" hidden></div>
+
+    <section class="card vehicle" id="vehicle" aria-labelledby="veh-title" hidden>
+      <div class="veh-head">
+        <div>
+          <div class="veh-kicker">Your vehicle</div>
+          <h2 id="veh-title" class="veh-title">–</h2>
+          <div id="veh-sub" class="veh-sub"></div>
+        </div>
+        <div class="btns">
+          <button id="veh-edit-btn" class="small ghost">Edit</button>
+          <button id="veh-lookup" class="small">Look up model…</button>
+        </div>
+      </div>
+      <form id="veh-edit" class="veh-edit" hidden>
+        <label>Year <input id="veh-in-year" type="number" min="1980" max="2100" inputmode="numeric" placeholder="2017"></label>
+        <label>Make <input id="veh-in-make" type="text" maxlength="40" placeholder="Alfa Romeo"></label>
+        <label>Model <input id="veh-in-model" type="text" maxlength="60" placeholder="Giulia"></label>
+        <div class="btns">
+          <button type="submit" class="primary small">Save</button>
+          <button type="button" id="veh-edit-cancel" class="ghost small">Cancel</button>
+        </div>
+        <p class="hint">Saved on this device. Used to search for fixes that match your car.</p>
+      </form>
+      <dl class="veh-grid">
+        <div class="vin-cell">
+          <dt>VIN</dt>
+          <dd>
+            <code id="veh-vin">–</code>
+            <button id="veh-vin-toggle" class="ghost small" aria-pressed="false">Show</button>
+            <button id="veh-vin-copy" class="ghost small">Copy</button>
+          </dd>
+        </div>
+        <div><dt>Make</dt><dd id="veh-make">–</dd></div>
+        <div><dt>Model</dt><dd id="veh-model">–</dd></div>
+        <div><dt>Year</dt><dd id="veh-year">–</dd></div>
+        <div><dt>Type</dt><dd id="veh-type">–</dd></div>
+        <div><dt>Mileage</dt><dd id="veh-miles">–</dd></div>
+        <div>
+          <dt><label for="veh-color">Colour</label></dt>
+          <dd><input id="veh-color" type="text" maxlength="30" placeholder="Type it in" autocomplete="off"></dd>
+        </div>
+        <div><dt>Built in</dt><dd id="veh-country">–</dd></div>
+      </dl>
+      <p id="veh-note" class="hint"></p>
+    </section>
+
     <section class="card info" id="info" hidden>
       <dl>
         <div><dt>Adapter</dt><dd id="info-adapter">–</dd></div>
@@ -86,6 +135,20 @@
     </details>
   </main>
 
+  <dialog id="confirm-lookup">
+    <form method="dialog">
+      <h3>Look up the model online?</h3>
+      <p>Make and year are worked out on this device. The exact model, trim and engine need
+        a lookup, so this sends <strong>only your VIN</strong> to the US government's free
+        NHTSA vehicle decoder (vpic.nhtsa.dot.gov). No other data is sent, and the result
+        is saved on this device so it only happens once per car.</p>
+      <div class="dialog-btns">
+        <button value="cancel" class="ghost">Cancel</button>
+        <button value="ok" class="primary">Send VIN to NHTSA</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="confirm-clear">
     <form method="dialog">
       <h3>Clear all trouble codes?</h3>
@@ -102,7 +165,7 @@
   </dialog>
 
   <footer>
-    No accounts, no tracking, no servers. Your VIN is never requested, and readings never leave this page.
+    No accounts, no tracking, no servers. Your VIN and readings stay on this device unless you click “Look up model”.
   </footer>
 
   <script type="module" src="js/app.js"></script>

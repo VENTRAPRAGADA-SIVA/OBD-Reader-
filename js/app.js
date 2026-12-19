@@ -3,6 +3,9 @@ import { DemoTransport } from './demo-transport.js';
 import { ELM327 } from './elm327.js';
 import { PIDS, FAST_PIDS, SLOW_PIDS, formatValue, toDisplay } from './pids.js';
 import { describeDtc } from './dtc-codes.js';
+import { decodeVin, lookupVinOnline } from './vin-decoder.js';
+import { guidanceFor, fixSearchUrl, URGENCY } from './dtc-guidance.js';
+import { sound } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -67,6 +70,153 @@ function showError(msg) {
   if (!msg) { el.hidden = true; return; }
   el.textContent = msg;
   el.hidden = false;
+}
+
+// ---------- Vehicle info ----------
+const vehicle = { vin: null, decoded: null, odometerKm: null, odometerSupported: false, showVin: true };
+
+function savedVehicles() {
+  try { return JSON.parse(localStorage.getItem('obd.vehicles') || '{}'); } catch (_) { return {}; }
+}
+function saveVehicle(patch) {
+  const key = vehicle.vin || 'unknown';
+  const all = savedVehicles();
+  all[key] = { ...(all[key] || {}), ...patch };
+  localStorage.setItem('obd.vehicles', JSON.stringify(all));
+}
+function savedFor() { return savedVehicles()[vehicle.vin || 'unknown'] || {}; }
+
+async function readVehicle(elm) {
+  $('vehicle').hidden = false;
+  $('veh-title').textContent = 'Reading vehicle info…';
+  vehicle.vin = null;
+  vehicle.decoded = null;
+  vehicle.odometerKm = null;
+  try {
+    vehicle.vin = await elm.readVin();
+  } catch (e) {
+    log('!', `VIN read failed: ${e.message}`);
+  }
+  vehicle.decoded = decodeVin(vehicle.vin);
+  await readOdometer(elm);
+  $('veh-color').value = savedFor().color || '';
+  renderVehicle();
+}
+
+async function readOdometer(elm) {
+  vehicle.odometerSupported = elm.supported.has('A6');
+  if (!vehicle.odometerSupported) return;
+  try {
+    const b = await elm.readPid('A6');
+    if (b && b.length >= 4) vehicle.odometerKm = ((b[0] * 2 ** 24) + (b[1] << 16) + (b[2] << 8) + b[3]) / 10;
+  } catch (_) { /* keep last value */ }
+}
+
+function currentCar() {
+  const saved = savedFor();
+  const manual = saved.manual || {};
+  const online = saved.online || {};
+  const d = vehicle.decoded || {};
+  return {
+    year: manual.year || online.year || d.year || '',
+    make: manual.make || online.make || d.make || '',
+    model: manual.model || online.model || '',
+  };
+}
+
+function toggleVehicleEdit(open) {
+  const form = $('veh-edit');
+  form.hidden = !open;
+  $('veh-edit-btn').hidden = open;
+  if (open) {
+    const car = currentCar();
+    $('veh-in-year').value = car.year || '';
+    $('veh-in-make').value = car.make || '';
+    $('veh-in-model').value = car.model || '';
+    $('veh-in-year').focus();
+  }
+}
+
+function saveVehicleEdit(e) {
+  e.preventDefault();
+  const year = parseInt($('veh-in-year').value, 10);
+  saveVehicle({
+    manual: {
+      year: year >= 1980 && year <= 2100 ? year : '',
+      make: $('veh-in-make').value.trim(),
+      model: $('veh-in-model').value.trim(),
+    },
+  });
+  toggleVehicleEdit(false);
+  renderVehicle();
+  renderCodes();
+}
+
+function renderVehicle() {
+  if ($('vehicle').hidden) return;
+  const d = vehicle.decoded;
+  const online = savedFor().online;
+  const { make, model, year } = currentCar();
+
+  $('veh-title').textContent = [year, make, model].filter(Boolean).join(' ') || 'Vehicle';
+  $('veh-sub').textContent = online
+    ? [online.trim, online.engine, online.drive].filter(Boolean).join(' · ')
+    : '';
+
+  const vinEl = $('veh-vin');
+  if (vehicle.vin) {
+    vinEl.textContent = vehicle.showVin ? vehicle.vin : `${vehicle.vin.slice(0, 3)}••••••••••${vehicle.vin.slice(-4)}`;
+  } else {
+    vinEl.textContent = 'Not reported by this car';
+  }
+  $('veh-vin-toggle').hidden = !vehicle.vin;
+  $('veh-vin-copy').hidden = !vehicle.vin;
+  $('veh-vin-toggle').textContent = vehicle.showVin ? 'Hide' : 'Show';
+  $('veh-vin-toggle').setAttribute('aria-pressed', String(!vehicle.showVin));
+
+  $('veh-make').textContent = make || 'Use “Edit” to add it';
+  $('veh-model').textContent = model || (vehicle.vin ? 'Use “Look up model” or “Edit”' : 'Use “Edit” to add it');
+  $('veh-year').textContent = year || 'Use “Edit” to add it';
+  $('veh-type').textContent = online?.body || online?.type || (vehicle.vin ? 'Use “Look up model”' : '–');
+  $('veh-country').textContent = d?.country || '–';
+
+  if (vehicle.odometerKm != null) {
+    const v = state.imperial ? vehicle.odometerKm * 0.621371 : vehicle.odometerKm;
+    $('veh-miles').textContent = `${Math.round(v).toLocaleString()} ${state.imperial ? 'mi' : 'km'}`;
+  } else {
+    $('veh-miles').textContent = 'Not reported by this car';
+  }
+
+  $('veh-lookup').hidden = !vehicle.vin;
+  $('veh-lookup').textContent = online ? 'Look up again…' : 'Look up model…';
+
+  const notes = [];
+  if (!vehicle.vin) notes.push('This car didn’t send its VIN over standard OBD-II (common before about 2005). Use “Edit” to enter the year, make and model.');
+  if (!vehicle.odometerSupported) notes.push('Mileage is only shared over standard OBD-II by some newer cars (mostly 2019 and later); older cars keep it in the instrument cluster.');
+  if (vehicle.vin && !online) notes.push('Make and year are worked out on this device from the VIN.');
+  $('veh-note').textContent = notes.join(' ');
+}
+
+async function lookupModel() {
+  if (!vehicle.vin) return;
+  const dlg = $('confirm-lookup');
+  dlg.returnValue = '';
+  dlg.showModal();
+  const choice = await new Promise((r) => dlg.addEventListener('close', () => r(dlg.returnValue), { once: true }));
+  if (choice !== 'ok') return;
+  const btn = $('veh-lookup');
+  btn.disabled = true;
+  btn.textContent = 'Looking up…';
+  try {
+    const online = await lookupVinOnline(vehicle.vin);
+    saveVehicle({ online });
+    log('i', `Looked up model with NHTSA: ${[online.year, online.make, online.model].filter(Boolean).join(' ')}`);
+  } catch (e) {
+    showError(`Model lookup didn't work: ${e.message}. Make and year from the VIN are still shown.`);
+  } finally {
+    btn.disabled = false;
+    renderVehicle();
+  }
 }
 
 // ---------- Gauges ----------
@@ -325,6 +475,7 @@ async function connect(useDemo) {
     log('!', 'Adapter disconnected');
   };
 
+  sound.unlock(); // must happen during the click, before any await
   setStatus('Connecting…', 'connecting');
   $('connect').disabled = true;
   $('demo').disabled = true;
@@ -340,12 +491,18 @@ async function connect(useDemo) {
     $('info-protocol').textContent = info.protocol || `Protocol ${info.protocolNum}`;
     $('info-supported').textContent = `${elm.supported.size} standard readings`;
     setStatus(useDemo ? 'Demo running' : 'Connected', 'connected');
+    sound.connected();
     setConnectedUi(true);
     state.history = [];
     state.values = {};
+    state.codes = [];
+    renderCodeAlert([]);
     buildTiles();
     render();
     requestWakeLock();
+    setStatus('Reading vehicle info…', 'connecting');
+    await readVehicle(elm);
+    setStatus(useDemo ? 'Demo running' : 'Connected', 'connected');
     startPolling();
     readCodes();
   } catch (e) {
@@ -421,6 +578,10 @@ async function pollLoop() {
         failures++;
       }
     }
+    if (cycle % 300 === 299 && vehicle.odometerSupported) {
+      await readOdometer(elm);
+      renderVehicle();
+    }
     if (slow) {
       try {
         const v = await elm.readVoltage();
@@ -471,13 +632,10 @@ async function readCodes() {
         `${count != null ? ` · the engine computer reports ${count} stored code${count === 1 ? '' : 's'}` : ''}.</span>`;
     }
 
-    $('dtc-lists').innerHTML = '';
-    $('dtc-lists').append(
-      dtcGroup('Stored codes (these turn on the check-engine light)', stored),
-      dtcGroup('Pending codes (seen once, not yet confirmed)', pending),
-      dtcGroup('Permanent codes (clear on their own after the fix is confirmed by driving)', permanent),
-    );
-    $('dtc-lists').dataset.read = new Date().toLocaleTimeString();
+    state.codes = mergeCodes({ stored, pending, permanent });
+    renderCodes();
+    if (state.codes.some((c) => c.urgency === 'urgent')) sound.alert();
+    else if (state.codes.length) sound.notice();
   } catch (e) {
     $('dtc-lists').innerHTML = '';
     showError(`Couldn't read codes: ${e.message}`);
@@ -486,38 +644,93 @@ async function readCodes() {
   }
 }
 
-function dtcGroup(title, codes) {
-  const div = document.createElement('div');
-  div.className = 'dtc-group';
-  const h = document.createElement('h3');
-  h.textContent = title;
-  div.appendChild(h);
+const KIND_LABEL = {
+  stored: 'Stored: turns on the check-engine light',
+  pending: 'Pending: seen once, not confirmed yet',
+  permanent: 'Permanent: clears itself after the fix is confirmed by driving',
+};
+
+function mergeCodes(groups) {
+  const byCode = new Map();
+  for (const [kind, codes] of Object.entries(groups)) {
+    for (const code of codes) {
+      if (!byCode.has(code)) byCode.set(code, { code, kinds: [], ...guidanceFor(code) });
+      byCode.get(code).kinds.push(kind);
+    }
+  }
+  // Most urgent first; stored before pending within the same urgency.
+  return [...byCode.values()].sort((x, y) =>
+    URGENCY[x.urgency].rank - URGENCY[y.urgency].rank ||
+    (x.kinds.includes('stored') ? 0 : 1) - (y.kinds.includes('stored') ? 0 : 1) ||
+    x.code.localeCompare(y.code));
+}
+
+function renderCodes() {
+  const wrap = $('dtc-lists');
+  wrap.innerHTML = '';
+  const codes = state.codes || [];
+  renderCodeAlert(codes);
   if (!codes.length) {
     const p = document.createElement('p');
-    p.className = 'empty';
-    p.textContent = 'None';
-    div.appendChild(p);
-    return div;
+    p.className = 'all-clear';
+    p.innerHTML = '<span class="dot" aria-hidden="true">✓</span> No trouble codes found.';
+    wrap.appendChild(p);
+    return;
   }
-  for (const code of codes) {
-    const { text, generic } = describeDtc(code);
-    const row = document.createElement('div');
-    row.className = 'dtc';
-    const c = document.createElement('code');
-    c.textContent = code;
-    const d = document.createElement('span');
-    d.textContent = text;
-    if (!generic) d.className = 'mfr';
-    const a = document.createElement('a');
-    a.href = `https://duckduckgo.com/?q=${encodeURIComponent(code + ' OBD code')}`;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    a.textContent = 'Look up';
-    a.title = 'Opens a web search for this code only. No car data is sent.';
-    row.append(c, d, a);
-    div.appendChild(row);
+  const car = currentCar();
+  const carText = [car.year, car.make, car.model].filter(Boolean).join(' ');
+  for (const c of codes) {
+    const u = URGENCY[c.urgency];
+    const card = document.createElement('article');
+    card.className = 'code-card';
+    card.dataset.urgency = c.urgency;
+    const { text, generic } = describeDtc(c.code);
+    card.innerHTML = `
+      <div class="code-top">
+        <span class="sev" data-urgency="${c.urgency}"><span aria-hidden="true">${u.icon}</span> ${u.label}</span>
+        <code class="code"></code>
+        <span class="kinds"></span>
+      </div>
+      <p class="code-desc"></p>
+      <p class="code-why"></p>
+      <div class="code-cols">
+        <div><h4>Likely causes</h4><ul class="causes"></ul></div>
+        <div><h4>What to do</h4><ol class="fixes"></ol></div>
+      </div>
+      <div class="code-actions">
+        <a class="btn-link search" target="_blank" rel="noopener noreferrer"></a>
+        <span class="hint">Opens a web search with the code and your car's year, make and model. Your VIN is not included.</span>
+      </div>`;
+    card.querySelector('.code').textContent = c.code;
+    card.querySelector('.kinds').textContent = c.kinds.map((k) => k[0].toUpperCase() + k.slice(1)).join(' · ');
+    card.querySelector('.kinds').title = c.kinds.map((k) => KIND_LABEL[k]).join('\n');
+    card.querySelector('.code-desc').textContent = text;
+    if (!generic) card.querySelector('.code-desc').classList.add('mfr');
+    const why = card.querySelector('.code-why');
+    if (c.why) why.textContent = c.why; else why.remove();
+    for (const x of c.causes) card.querySelector('.causes').appendChild(Object.assign(document.createElement('li'), { textContent: x }));
+    for (const x of c.fixes) card.querySelector('.fixes').appendChild(Object.assign(document.createElement('li'), { textContent: x }));
+    const a = card.querySelector('.search');
+    a.href = fixSearchUrl(c.code, car);
+    a.textContent = carText ? `Search fixes for ${carText}` : 'Search fixes for this code';
+    wrap.appendChild(card);
   }
-  return div;
+}
+
+function renderCodeAlert(codes) {
+  const el = $('code-alert');
+  if (!codes.length) { el.hidden = true; return; }
+  const n = (u) => codes.filter((c) => c.urgency === u).length;
+  const top = codes[0].urgency;
+  const parts = [];
+  if (n('urgent')) parts.push(`${n('urgent')} need${n('urgent') === 1 ? 's' : ''} fixing immediately`);
+  if (n('soon')) parts.push(`${n('soon')} to fix soon`);
+  if (n('monitor')) parts.push(`${n('monitor')} not urgent`);
+  el.dataset.urgency = top;
+  el.innerHTML = `<span class="sev-icon" aria-hidden="true">${URGENCY[top].icon}</span>
+    <span><strong>${codes.length} trouble code${codes.length === 1 ? '' : 's'}:</strong> ${parts.join(', ')}.</span>
+    <a href="#dtc-h">See details</a>`;
+  el.hidden = false;
 }
 
 async function clearCodes() {
@@ -584,6 +797,7 @@ function init() {
     state.imperial = e.target.checked;
     localStorage.setItem('obd.imperial', state.imperial ? '1' : '0');
     render();
+    renderVehicle();
   });
 
   const sel = $('chart-metric');
@@ -603,6 +817,18 @@ function init() {
   $('connect').addEventListener('click', () => (state.elm ? disconnect() : connect(false)));
   $('demo').addEventListener('click', () => connect(true));
   $('read-codes').addEventListener('click', readCodes);
+  $('veh-lookup').addEventListener('click', lookupModel);
+  $('veh-edit-btn').addEventListener('click', () => toggleVehicleEdit(true));
+  $('veh-edit-cancel').addEventListener('click', () => toggleVehicleEdit(false));
+  $('veh-edit').addEventListener('submit', saveVehicleEdit);
+  $('sound').checked = sound.enabled;
+  $('sound').addEventListener('change', (e) => {
+    sound.setEnabled(e.target.checked);
+    if (e.target.checked) { sound.unlock(); sound.connected(); }
+  });
+  $('veh-vin-toggle').addEventListener('click', () => { vehicle.showVin = !vehicle.showVin; renderVehicle(); });
+  $('veh-vin-copy').addEventListener('click', () => vehicle.vin && navigator.clipboard?.writeText(vehicle.vin));
+  $('veh-color').addEventListener('input', (e) => saveVehicle({ color: e.target.value.trim() }));
   $('clear-codes').addEventListener('click', clearCodes);
   $('export').addEventListener('click', exportCsv);
   $('copy-log').addEventListener('click', () => navigator.clipboard?.writeText(logLines.join('\n')));
